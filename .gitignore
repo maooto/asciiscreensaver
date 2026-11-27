@@ -1,0 +1,7 @@
+# Python virtual environment (recreate with: python -m venv .venv; .venv\Scripts\pip install numpy==2.0.2 Pillow==11.3.0)
+.venv/
+__pycache__/
+*.pyc
+
+# Bake progress logs
+bake/*.log
