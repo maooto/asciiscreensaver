@@ -1,7 +1,9 @@
 # ASCII Clownfish screensaver
 
-A Windows 11 screensaver adapted from the **Clownfish & anemone** scene in
-[ASCII Lab by sapozhkov](https://github.com/sapozhkov/ascii-lab-public/tree/main/01-clownfish).
+This project extends the original work of [sapozhkov](https://github.com/sapozhkov): the
+**Clownfish & anemone** scene from [ASCII Lab](https://github.com/sapozhkov/ascii-lab-public/tree/main/01-clownfish).
+It packages that animation so you can use it directly on Windows, as a screensaver or as an animated desktop wallpaper.
+The simulation, art and animation are sapozhkov's. This project adds the Windows screensaver, the widened 16:9 view and the wallpaper video.
 
 The original is a tall 90-column frame. Here it is widened to 274 columns so it fills a 16:9 screen.
 The fish, its 22-second route, the anemone and the camera that follows the fish (zoom included) are unchanged.
