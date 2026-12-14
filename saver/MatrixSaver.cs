@@ -61,8 +61,9 @@ namespace MatrixSaver
         public const float RampSeconds = 6f;                   // the rain builds up over this long
         public const float MinGapRows = 3f, MaxGapRows = 16f;  // empty rows between strands in one column
 
-        public const float MutatePerSecond = 0.1f;             // how often each character changes into another
+        public const float MutatePerSecond = 0.14f;            // how often each character changes into another
         public const float MorphSeconds = 0.6f;                // and how long it blends into the new one (a few at a time per strand)
+        public const float FlashSeconds = 0.3f;                // a changing character flashes pure black, then settles to charcoal
         public const float TailShare = 0.2f;                   // the top fifth of a strand thins out...
         public const float TailInk = 0.45f;                    // ...to this much ink at its very top
 
@@ -78,6 +79,7 @@ namespace MatrixSaver
         public const double PhraseGapMin = 20, PhraseGapMax = 40;        // seconds from one phrase leaving to the next
         public const double HoldMin = 10, HoldMax = 15;                  // how long a whole phrase stays
         public const float ReleaseBlendSeconds = 1.5f;   // a released phrase eases into the normal fade
+        public const float PhraseDecayPerSecond = 0.3f;  // once released, how often each phrase letter breaks into an ordinary character
     }
 
     // EB Garamond, embedded in the .scr (SIL Open Font License, see fonts\OFL.txt).
@@ -124,6 +126,7 @@ namespace MatrixSaver
         public float LineRow;        // row where its characters have fully faded
         public float BandStart;      // row where they start to fade
         public short[] G, Prev;
+        public bool[] Bold, PrevBold;   // phrase letters are bold until they break up
         public float[] Changed, Ink;
         public sbyte[] Jx, Jy;
         public byte[] Var;
@@ -135,6 +138,7 @@ namespace MatrixSaver
         public bool Dead;
 
         public bool IsPhrase(int k) { return Phrase >= 0 && k >= PhraseAt && k < PhraseAt + Look.Phrases[Phrase].Length; }
+        public bool IsReleased { get { return !double.IsNaN(Released); } }
     }
 
     sealed class Rain
@@ -161,6 +165,7 @@ namespace MatrixSaver
         double nextPhraseAt;
 
         double lastSim = -1;
+        public string Log = "";   // phrase holds and releases, for the /r test hook
 
         public Rain(int width, int height, int[] desktop, int seed)
         {
@@ -328,6 +333,7 @@ namespace MatrixSaver
                         if (now >= s.HoldUntil)
                         {
                             s.Holding = false; s.Released = now;
+                            Log += " released@" + (now + Look.DissolveSeconds + Look.RainDelay).ToString("0.0");
                             phraseCol = -1;
                             nextPhraseAt = now + Look.PhraseGapMin + rng.NextDouble() * (Look.PhraseGapMax - Look.PhraseGapMin);
                         }
@@ -340,14 +346,21 @@ namespace MatrixSaver
                             // The whole phrase is on screen: stop the strand right here.
                             s.Y = s.PauseY; s.Holding = true;
                             s.HoldUntil = now + Look.HoldMin + rng.NextDouble() * (Look.HoldMax - Look.HoldMin);
+                            Log += " held@" + (now + Look.DissolveSeconds + Look.RainDelay).ToString("0.0");
                         }
                     }
                     for (int k = 0; k < s.Len; k++)
                     {
-                        if (s.IsPhrase(k) || rng.NextDouble() >= Look.MutatePerSecond * dt) continue;
+                        float rate;
+                        if (s.Bold[k]) rate = s.IsReleased ? Look.PhraseDecayPerSecond : 0f;   // a held phrase stays put
+                        else if (s.IsPhrase(k)) continue;                                      // a phrase's spaces stay blank
+                        else rate = Look.MutatePerSecond;
+                        if (rate <= 0f || rng.NextDouble() >= rate * dt) continue;
                         float vis = s.Y + k;
                         if (vis < -1 || vis > s.LineRow) continue;
-                        s.Prev[k] = s.G[k]; s.G[k] = (short)rng.Next(Glyphs); s.Changed[k] = tnow;
+                        s.Prev[k] = s.G[k]; s.PrevBold[k] = s.Bold[k];
+                        s.G[k] = (short)rng.Next(Glyphs); s.Bold[k] = false;
+                        s.Changed[k] = tnow;
                     }
                     if (s.Y > s.LineRow + 0.5f || s.Y >= rows) s.Dead = true;
                 }
@@ -381,6 +394,7 @@ namespace MatrixSaver
             s.LineRow = colLine[c] + ((float)rng.NextDouble() * 2 - 1) * Look.FadeJitter * rows;
             s.BandStart = s.LineRow - Math.Min(Look.FadeBand * rows, Look.MaxBandShare * Math.Max(0f, s.LineRow));
             s.G = new short[len]; s.Prev = new short[len];
+            s.Bold = new bool[len]; s.PrevBold = new bool[len];
             s.Changed = new float[len]; s.Ink = new float[len];
             s.Jx = new sbyte[len]; s.Jy = new sbyte[len]; s.Var = new byte[len];
             for (int k = 0; k < len; k++)
@@ -423,6 +437,7 @@ namespace MatrixSaver
                 char ch = char.ToUpperInvariant(text[k]);   // phrases print in capitals
                 int i = s.PhraseAt + k;
                 s.G[i] = ch == ' ' ? (short)-1 : (short)(ch - 33);
+                s.Bold[i] = ch != ' ';
                 s.Ink[i] = 1f; s.Jx[i] = s.Jy[i] = 0;
             }
             phraseCol = col;
@@ -478,7 +493,7 @@ namespace MatrixSaver
                 float pos = center <= s.BandStart ? 1f : 1f - (center - s.BandStart) / span;
                 if (pos < 0f) pos = 0f;
 
-                bool phrase = s.IsPhrase(k);
+                bool phrase = s.Bold[k];
                 float alpha;
                 if (phrase)
                 {
@@ -499,11 +514,15 @@ namespace MatrixSaver
                 if (s.Prev[k] >= 0)
                 {
                     morph = (tnow - s.Changed[k]) / Look.MorphSeconds;
-                    if (morph < 1f) mPrev = set[s.Prev[k] * Variants + s.Var[k]];
+                    if (morph < 1f) mPrev = (s.PrevBold[k] ? boldMasks : masks)[s.Prev[k] * Variants + s.Var[k]];
                     else s.Prev[k] = -1;
                 }
+                // A change flashes pure black, then settles back to the character's ink.
+                float gray = phrase ? Look.PhraseGray : Look.InkGray;
+                float since = tnow - s.Changed[k];
+                if (since >= 0f && since < Look.FlashSeconds) gray *= since / Look.FlashSeconds;
                 int y = originY + (int)Math.Round(row * cellH) - pad + s.Jy[k];
-                Blit(m, mPrev, morph, x + s.Jx[k], y, phrase ? Look.PhraseGray : Look.InkGray, alpha);
+                Blit(m, mPrev, morph, x + s.Jx[k], y, gray, alpha);
             }
         }
 
@@ -697,7 +716,7 @@ namespace MatrixSaver
                 int frames = 0;
                 for (double t = 0; t < at; t += 1 / 30.0) { r.Render(t); frames++; }
                 r.Render(at); frames++;
-                Console.WriteLine("setup " + setup + " ms, " + (sw.ElapsedMilliseconds / (double)frames).ToString("0.0") + " ms per frame");
+                Console.WriteLine("setup " + setup + " ms, " + (sw.ElapsedMilliseconds / (double)frames).ToString("0.0") + " ms per frame;" + r.Log);
                 using (var bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb))
                 {
                     BitmapData d = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);

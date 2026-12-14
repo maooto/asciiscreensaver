@@ -59,11 +59,11 @@ The current screensaver code no longer uses them.
 
 A second screensaver: digital rain set on a typewriter. When it starts, the desktop dissolves grain by grain into beige paper (#C7C3A5).
 Then strands of 15-50 ASCII characters scroll slowly down the screen as a whole, in EB Garamond, inked in charcoal (#171717).
-As a strand falls, a few of its characters at a time blend into other characters. Its top fifth thins out.
+As a strand falls, a few of its characters at a time blend into other characters, each flashing pure black and settling back to charcoal. Its top fifth thins out.
 Each letter sits a pixel or so off its line and carries uneven ribbon ink.
 Each strand fades out around a curved line, high on the left of the screen and low on the right, and every strand moves that point a little up or down.
 
-Every 20-40 seconds a strand carries a phrase in pure black (#000000) bold capitals. Once the whole phrase is on screen the strand stops for 10-15 seconds, then falls on and fades.
+Every 20-40 seconds a strand carries a phrase in pure black (#000000) bold capitals. Once the whole phrase is on screen the strand stops for 10-15 seconds. Then it falls on, and the phrase's letters break up one by one into ordinary characters, each with the same black flash, as it fades.
 
 Install it the same way as Clownfish, under its own name:
 
@@ -72,7 +72,7 @@ Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile', '-Command', "Co
 ```
 
 Colours, text size, speeds, the fade curve (`FadeCurve`), the phrases and their timing are constants in the `Look` class at the top of `saver/MatrixSaver.cs`.
-`MatrixSaver.scr /r out.png <seconds> <width> <height> [seed]` renders one frame to a file.
+`MatrixSaver.scr /r out.png <seconds> <width> <height> [seed]` renders one frame to a file and prints when phrases were held and released.
 
 The typeface is [EB Garamond](https://github.com/octaviopardo/EBGaramond12) under the SIL Open Font License (`saver/fonts/OFL.txt`). It is built into the `.scr`.
 
