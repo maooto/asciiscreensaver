@@ -1,8 +1,9 @@
 // ASCII Typewriter Rain screensaver for Windows.
 //
-// Columns of ASCII characters rain slowly down a sheet of beige paper, struck in a Garamond face
-// (EB Garamond, embedded) as if by an old typewriter. Now and then one column stops on a phrase,
-// printed in pure black bold capitals, and holds it for 10-15 seconds.
+// Strands of ASCII characters, 15-50 long, scroll slowly down a sheet of beige paper, struck in a
+// Garamond face (EB Garamond, embedded) as if by an old typewriter. A few characters in each strand
+// blend into others as it falls. Now and then a strand carries a phrase in pure black bold capitals
+// and stops for 10-15 seconds once the whole phrase is on screen.
 //
 // On start the desktop dissolves into the paper colour, grain by grain.
 //
@@ -54,15 +55,16 @@ namespace MatrixSaver
         public const float FadeBand = 0.28f;       // and its text starts to fade this far above that point,
         public const float MaxBandShare = 0.5f;    // but never more than this share of the way down to it (short columns on the left)
 
-        public const float MinSpeed = 3.5f, MaxSpeed = 7f;     // rows per second
-        public const float MinTrail = 8f, MaxTrail = 24f;      // rows of text behind a drop's head before it fades
-        public const float SpawnPerColumn = 0.16f;             // new drops per column per second
+        public const float MinSpeed = 2f, MaxSpeed = 4.5f;     // rows per second; every strand in a column moves at that column's speed
+        public const int MinLength = 15, MaxLength = 50;        // characters in one strand
+        public const float SpawnPerColumn = 0.12f;             // chance per second that a column starts a strand, once there is room
         public const float RampSeconds = 6f;                   // the rain builds up over this long
-        public const float MinGapRows = 5f;                    // rows between drops in one column
+        public const float MinGapRows = 3f, MaxGapRows = 16f;  // empty rows between strands in one column
 
-        public const float MutatePerSecond = 0.3f;             // how often a letter in a trail changes
-        public const float MorphSeconds = 0.2f;                // and how long it blends into the new one
-        public const float StrikeSeconds = 0.14f;              // a new letter starts pure black and settles to charcoal
+        public const float MutatePerSecond = 0.1f;             // how often each character changes into another
+        public const float MorphSeconds = 0.6f;                // and how long it blends into the new one (a few at a time per strand)
+        public const float TailShare = 0.2f;                   // the top fifth of a strand thins out...
+        public const float TailInk = 0.45f;                    // ...to this much ink at its very top
 
         public static readonly string[] Phrases =
         {
@@ -75,7 +77,7 @@ namespace MatrixSaver
         public const double FirstPhraseMin = 6, FirstPhraseMax = 12;     // seconds after the rain starts
         public const double PhraseGapMin = 20, PhraseGapMax = 40;        // seconds from one phrase leaving to the next
         public const double HoldMin = 10, HoldMax = 15;                  // how long a whole phrase stays
-        public const float PhraseFadeSeconds = 2.5f;
+        public const float ReleaseBlendSeconds = 1.5f;   // a released phrase eases into the normal fade
     }
 
     // EB Garamond, embedded in the .scr (SIL Open Font License, see fonts\OFL.txt).
@@ -112,18 +114,27 @@ namespace MatrixSaver
         }
     }
 
-    sealed class Drop
+    // One falling sequence of characters. Index 0 is its top (the tail), Len - 1 its leading end.
+    sealed class Strand
     {
-        public int Col;
-        public float Head;          // row of the head, fractional
-        public int LastRow = -1;    // last row it has typed
-        public float Speed;         // rows per second
-        public float TrailSeconds;  // how long its letters last
-        public float LineRow;       // row where its letters have fully faded
-        public float BandStart;     // row where they start to fade
-        public int Phrase = -1;     // index into Look.Phrases, or -1
-        public int PhraseStart;     // first row of the phrase
+        public int Col, Len;
+        public float Y;              // row of the top character, fractional; the whole strand scrolls together
+        public float Speed;          // rows per second
+        public float Gap;            // the next strand in this column may start once Y passes this
+        public float LineRow;        // row where its characters have fully faded
+        public float BandStart;      // row where they start to fade
+        public short[] G, Prev;
+        public float[] Changed, Ink;
+        public sbyte[] Jx, Jy;
+        public byte[] Var;
+        public int Phrase = -1;      // index into Look.Phrases, or -1
+        public int PhraseAt;         // index of the phrase's first character
+        public float PauseY = float.NaN;
+        public bool Holding;
+        public double HoldUntil, Released = double.NaN;
         public bool Dead;
+
+        public bool IsPhrase(int k) { return Phrase >= 0 && k >= PhraseAt && k < PhraseAt + Look.Phrases[Phrase].Length; }
     }
 
     sealed class Rain
@@ -131,30 +142,23 @@ namespace MatrixSaver
         const int Glyphs = 94;      // ASCII 33..126
         const int Variants = 3;     // inked versions of each letter, for an uneven ribbon
 
-        const byte Normal = 0, Locked = 1, Releasing = 2;
-
         readonly int width, height, cellW, cellH, rows, cols, originX, originY, pad, maskW, maskH, jitter;
         readonly float[][] masks;   // [glyph * Variants + variant] -> coverage 0..1, maskW x maskH
         readonly float[][] boldMasks;   // the same letters double-struck, for the phrases
         readonly float[] colLine;   // per column: row where text has fully faded (before jitter)
+        readonly float[] colSpeed;  // per column: rows per second
         readonly Random rng;
         readonly int[] paper;       // the blank page
         readonly int[] desktop;     // screenshot to dissolve from, or null for black
         readonly byte[] grain;      // per pixel: when it turns to paper during the dissolve, 0..255
         public readonly int[] Pixels;
 
-        // per cell
-        readonly short[] glyph, prev;
-        readonly float[] birth, changed, life, posAlpha, inkVar;
-        readonly sbyte[] jx, jy;
-        readonly byte[] variant, kind, ink;
+        readonly List<Strand>[] strands;   // per column
+        readonly Strand[] lastStrand;      // per column: the most recent one
 
-        readonly List<Drop> drops = new List<Drop>();
-        readonly Drop[] lastDrop;
-
-        // the phrase on screen, if any
-        int phraseCol = -1, phraseIndex = -1, phraseStart;
-        double holdUntil = double.NaN, nextPhraseAt;
+        // the phrase on its way or on screen, if any
+        int phraseCol = -1;
+        double nextPhraseAt;
 
         double lastSim = -1;
 
@@ -179,12 +183,11 @@ namespace MatrixSaver
             colLine = new float[cols];
             for (int c = 0; c < cols; c++) colLine[c] = FadeY((c + 0.5f) / cols) * rows;
 
-            int n = rows * cols;
-            glyph = new short[n]; prev = new short[n];
-            for (int i = 0; i < n; i++) glyph[i] = prev[i] = -1;
-            birth = new float[n]; changed = new float[n]; life = new float[n]; posAlpha = new float[n]; inkVar = new float[n];
-            jx = new sbyte[n]; jy = new sbyte[n]; variant = new byte[n]; kind = new byte[n]; ink = new byte[n];
-            lastDrop = new Drop[cols];
+            colSpeed = new float[cols];
+            for (int c = 0; c < cols; c++) colSpeed[c] = Look.MinSpeed + (float)rng.NextDouble() * (Look.MaxSpeed - Look.MinSpeed);
+            strands = new List<Strand>[cols];
+            for (int c = 0; c < cols; c++) strands[c] = new List<Strand>();
+            lastStrand = new Strand[cols];
 
             Pixels = new int[this.width * this.height];
             paper = new int[this.width * this.height];
@@ -302,7 +305,7 @@ namespace MatrixSaver
             if (rainT > 0)
             {
                 if (lastSim < 0) lastSim = 0;
-                // Step in small pieces so a slow frame does not skip rows or bunch up drops.
+                // Step in small pieces so a slow frame does not bunch strands up.
                 while (lastSim < rainT)
                 {
                     double step = Math.Min(1 / 30.0, rainT - lastSim);
@@ -316,136 +319,115 @@ namespace MatrixSaver
         void Advance(double now, float dt)
         {
             float tnow = (float)now;
-            int n = rows * cols;
-
-            // age, fade and occasionally change letters
-            for (int i = 0; i < n; i++)
+            for (int c = 0; c < cols; c++)
             {
-                if (kind[i] == Locked) continue;
-                if (glyph[i] < 0 && kind[i] != Releasing) continue;
-                float age = tnow - birth[i];
-                if (age >= life[i])
+                foreach (Strand s in strands[c])
                 {
-                    glyph[i] = -1; prev[i] = -1; kind[i] = Normal;
-                    continue;
+                    if (s.Holding)
+                    {
+                        if (now >= s.HoldUntil)
+                        {
+                            s.Holding = false; s.Released = now;
+                            phraseCol = -1;
+                            nextPhraseAt = now + Look.PhraseGapMin + rng.NextDouble() * (Look.PhraseGapMax - Look.PhraseGapMin);
+                        }
+                    }
+                    else
+                    {
+                        s.Y += s.Speed * dt;
+                        if (!float.IsNaN(s.PauseY) && double.IsNaN(s.Released) && s.Y >= s.PauseY)
+                        {
+                            // The whole phrase is on screen: stop the strand right here.
+                            s.Y = s.PauseY; s.Holding = true;
+                            s.HoldUntil = now + Look.HoldMin + rng.NextDouble() * (Look.HoldMax - Look.HoldMin);
+                        }
+                    }
+                    for (int k = 0; k < s.Len; k++)
+                    {
+                        if (s.IsPhrase(k) || rng.NextDouble() >= Look.MutatePerSecond * dt) continue;
+                        float vis = s.Y + k;
+                        if (vis < -1 || vis > s.LineRow) continue;
+                        s.Prev[k] = s.G[k]; s.G[k] = (short)rng.Next(Glyphs); s.Changed[k] = tnow;
+                    }
+                    if (s.Y > s.LineRow + 0.5f || s.Y >= rows) s.Dead = true;
                 }
-                if (kind[i] == Normal && age > Look.StrikeSeconds && rng.NextDouble() < Look.MutatePerSecond * dt)
-                {
-                    prev[i] = glyph[i];
-                    glyph[i] = (short)rng.Next(Glyphs);
-                    changed[i] = tnow;
-                }
+                strands[c].RemoveAll(x => x.Dead);
             }
 
-            // a held phrase lets go
-            if (phraseCol >= 0 && !double.IsNaN(holdUntil) && now >= holdUntil)
-            {
-                string text = Look.Phrases[phraseIndex];
-                for (int k = 0; k < text.Length; k++)
-                {
-                    int i = (phraseStart + k) * cols + phraseCol;
-                    kind[i] = Releasing; birth[i] = tnow; life[i] = Look.PhraseFadeSeconds;
-                }
-                phraseCol = -1; holdUntil = double.NaN;
-                nextPhraseAt = now + Look.PhraseGapMin + rng.NextDouble() * (Look.PhraseGapMax - Look.PhraseGapMin);
-            }
-
-            // move drops and type the rows they reach
-            foreach (Drop d in drops)
-            {
-                d.Head += d.Speed * dt;
-                int target = (int)Math.Floor(d.Head);
-                while (d.LastRow < target)
-                {
-                    d.LastRow++;
-                    if (d.LastRow >= rows || d.LastRow > d.LineRow + 1) { d.Dead = true; break; }
-                    Type(d, d.LastRow, tnow, now);
-                }
-            }
-            drops.RemoveAll(x => x.Dead);
-
-            // start a phrase
             if (phraseCol < 0 && now >= nextPhraseAt) StartPhrase(now);
 
-            // start ordinary drops
             float ramp = Math.Min(1f, tnow / Look.RampSeconds);
             for (int c = 0; c < cols; c++)
             {
-                if (c == phraseCol) continue;
-                Drop last = lastDrop[c];
-                if (last != null && !last.Dead && last.Head < Look.MinGapRows) continue;
+                if (c == phraseCol || !HasRoom(c)) continue;
                 if (rng.NextDouble() >= Look.SpawnPerColumn * ramp * dt) continue;
-                lastDrop[c] = NewDrop(c, -1);
+                NewStrand(c, rng.Next(Look.MinLength, Look.MaxLength + 1));
             }
         }
 
-        Drop NewDrop(int c, int phrase)
+        bool HasRoom(int c)
         {
-            var d = new Drop();
-            d.Col = c;
-            d.Speed = Look.MinSpeed + (float)rng.NextDouble() * (Look.MaxSpeed - Look.MinSpeed);
-            float trailRows = Look.MinTrail + (float)rng.NextDouble() * (Look.MaxTrail - Look.MinTrail);
-            d.TrailSeconds = trailRows / d.Speed;
-            d.LineRow = colLine[c] + ((float)rng.NextDouble() * 2 - 1) * Look.FadeJitter * rows;
-            d.BandStart = d.LineRow - Math.Min(Look.FadeBand * rows, Look.MaxBandShare * Math.Max(0f, d.LineRow));
-            d.Head = -(float)rng.NextDouble();   // stagger the first row a little
-            d.Phrase = phrase;
-            drops.Add(d);
-            return d;
+            Strand last = lastStrand[c];
+            return last == null || last.Dead || last.Y >= last.Gap;
+        }
+
+        Strand NewStrand(int c, int len)
+        {
+            var s = new Strand();
+            s.Col = c; s.Len = len;
+            s.Speed = colSpeed[c];
+            s.Y = -len - (float)rng.NextDouble();          // starts just above the screen and slides in
+            s.Gap = Look.MinGapRows + (float)rng.NextDouble() * (Look.MaxGapRows - Look.MinGapRows);
+            s.LineRow = colLine[c] + ((float)rng.NextDouble() * 2 - 1) * Look.FadeJitter * rows;
+            s.BandStart = s.LineRow - Math.Min(Look.FadeBand * rows, Look.MaxBandShare * Math.Max(0f, s.LineRow));
+            s.G = new short[len]; s.Prev = new short[len];
+            s.Changed = new float[len]; s.Ink = new float[len];
+            s.Jx = new sbyte[len]; s.Jy = new sbyte[len]; s.Var = new byte[len];
+            for (int k = 0; k < len; k++)
+            {
+                s.G[k] = (short)rng.Next(Glyphs); s.Prev[k] = -1; s.Changed[k] = -100f;
+                s.Ink[k] = 0.8f + 0.2f * (float)rng.NextDouble();
+                s.Jx[k] = (sbyte)rng.Next(-jitter, jitter + 1);
+                s.Jy[k] = (sbyte)rng.Next(-jitter, jitter + 1);
+                s.Var[k] = (byte)rng.Next(Variants);
+            }
+            strands[c].Add(s);
+            lastStrand[c] = s;
+            return s;
         }
 
         void StartPhrase(double now)
         {
             int idx = rng.Next(Look.Phrases.Length);
-            int len = Look.Phrases[idx].Length;
-            // Columns where the whole phrase fits above the fade, and no drop is still above the phrase's rows.
+            string text = Look.Phrases[idx];
+            int len = text.Length;
+            // Columns where the whole phrase fits above the fade and a new strand can start now.
             var options = new List<int>();
             for (int c = 0; c < cols; c++)
             {
-                int room = (int)Math.Floor(colLine[c] - Look.FadeJitter * rows) - 1;
-                if (room < len) continue;
-                bool clear = true;
-                foreach (Drop d in drops) if (d.Col == c && d.Head < room) { clear = false; break; }
-                if (clear) options.Add(c);
+                int maxEnd = (int)Math.Floor(colLine[c] - Look.FadeJitter * rows) - 2;
+                if (maxEnd >= len - 1 && HasRoom(c)) options.Add(c);
             }
             if (options.Count == 0) { nextPhraseAt = now + 1; return; }
             int col = options[rng.Next(options.Count)];
-            int maxStart = (int)Math.Floor(colLine[col] - Look.FadeJitter * rows) - 1 - len;
-            phraseCol = col; phraseIndex = idx; holdUntil = double.NaN;
-            phraseStart = rng.Next(Math.Max(1, maxStart / 2 + 1));   // upper half of the room, so it reads well
-            lastDrop[col] = NewDrop(col, idx);
-            lastDrop[col].PhraseStart = phraseStart;
+            int lastRowAllowed = (int)Math.Floor(colLine[col] - Look.FadeJitter * rows) - 2;
+            int end = rng.Next(len - 1, lastRowAllowed + 1);   // row where the phrase's last letter stops
+
+            int n = rng.Next(Math.Max(Look.MinLength, len + 4), Math.Max(Look.MaxLength, len + 4) + 1);
+            Strand s = NewStrand(col, n);
+            s.Phrase = idx;
+            s.PhraseAt = rng.Next(2, n - len - 1);
+            s.PauseY = end - (s.PhraseAt + len - 1);
+            for (int k = 0; k < len; k++)
+            {
+                char ch = char.ToUpperInvariant(text[k]);   // phrases print in capitals
+                int i = s.PhraseAt + k;
+                s.G[i] = ch == ' ' ? (short)-1 : (short)(ch - 33);
+                s.Ink[i] = 1f; s.Jx[i] = s.Jy[i] = 0;
+            }
+            phraseCol = col;
         }
 
-        void Type(Drop d, int r, float tnow, double now)
-        {
-            int i = r * cols + d.Col;
-            if (kind[i] == Locked) return;
-            if (d.Phrase >= 0 && r >= d.PhraseStart && r < d.PhraseStart + Look.Phrases[d.Phrase].Length)
-            {
-                char ch = char.ToUpperInvariant(Look.Phrases[d.Phrase][r - d.PhraseStart]);   // phrases print in capitals
-                glyph[i] = ch == ' ' ? (short)-1 : (short)(ch - 33);
-                kind[i] = Locked; ink[i] = Look.PhraseGray;
-                posAlpha[i] = 1f; inkVar[i] = 1f;
-                if (r == d.PhraseStart + Look.Phrases[d.Phrase].Length - 1)
-                    holdUntil = now + Look.HoldMin + rng.NextDouble() * (Look.HoldMax - Look.HoldMin);
-            }
-            else
-            {
-                float center = r + 0.5f;
-                float a = center <= d.BandStart ? 1f : 1f - (center - d.BandStart) / Math.Max(1f, d.LineRow - d.BandStart);
-                if (a <= 0.01f) { glyph[i] = -1; kind[i] = Normal; return; }
-                glyph[i] = (short)rng.Next(Glyphs);
-                kind[i] = Normal; ink[i] = Look.InkGray;
-                posAlpha[i] = Math.Min(1f, a);
-                inkVar[i] = 0.8f + 0.2f * (float)rng.NextDouble();
-                life[i] = d.TrailSeconds * (0.8f + 0.4f * (float)rng.NextDouble());
-            }
-            prev[i] = -1; changed[i] = -100f; birth[i] = tnow;
-            jx[i] = (sbyte)rng.Next(-jitter, jitter + 1);
-            jy[i] = (sbyte)rng.Next(-jitter, jitter + 1);
-            variant[i] = (byte)rng.Next(Variants);
-        }
 
         // ---- drawing ----
 
@@ -469,48 +451,64 @@ namespace MatrixSaver
         void Draw(float tnow)
         {
             Array.Copy(paper, Pixels, Pixels.Length);
-            // Letters spill a few pixels past their cell, so rows two apart never touch: draw even rows, then odd.
+            // Letters spill a few pixels past their column, so columns two apart never touch: draw even columns, then odd.
             for (int parity = 0; parity < 2; parity++)
             {
                 int p = parity;
-                Parallel.For(0, (rows - p + 1) / 2, h =>
+                Parallel.For(0, (cols - p + 1) / 2, h =>
                 {
-                    int r = h * 2 + p;
-                    for (int c = 0; c < cols; c++) DrawCell(r * cols + c, r, c, tnow);
+                    int c = h * 2 + p;
+                    foreach (Strand s in strands[c]) DrawStrand(s, tnow);
                 });
             }
         }
 
-        void DrawCell(int i, int r, int c, float tnow)
+        void DrawStrand(Strand s, float tnow)
         {
-            int g = glyph[i];
-            if (g < 0) return;
-            float age = tnow - birth[i];
-            float alpha = posAlpha[i] * inkVar[i];
-            if (kind[i] != Locked)
+            int x = originX + s.Col * cellW - pad;
+            float taperRows = Math.Max(1f, s.Len * Look.TailShare);
+            float span = Math.Max(1f, s.LineRow - s.BandStart);
+            for (int k = 0; k < s.Len; k++)
             {
-                float f = 1f - age / Math.Max(0.01f, life[i]);
-                if (f <= 0f) return;
-                alpha *= kind[i] == Releasing ? f : (float)Math.Pow(f, 0.7);
+                int g = s.G[k];
+                if (g < 0) continue;
+                float row = s.Y + k;
+                if (row < -1.5f || row >= rows + 0.5f) continue;
+                float center = row + 0.5f;
+                float pos = center <= s.BandStart ? 1f : 1f - (center - s.BandStart) / span;
+                if (pos < 0f) pos = 0f;
+
+                bool phrase = s.IsPhrase(k);
+                float alpha;
+                if (phrase)
+                {
+                    float b = double.IsNaN(s.Released) ? 0f : Math.Min(1f, (float)((tnow - s.Released) / Look.ReleaseBlendSeconds));
+                    alpha = 1f + (pos - 1f) * b;
+                }
+                else
+                {
+                    float taper = k < taperRows ? Look.TailInk + (1f - Look.TailInk) * (k / taperRows) : 1f;
+                    alpha = pos * taper * s.Ink[k];
+                }
+                if (alpha <= 0.01f) continue;
+
+                float[][] set = phrase ? boldMasks : masks;   // phrases print in bold
+                float[] m = set[g * Variants + s.Var[k]];
+                float[] mPrev = null;
+                float morph = 1f;
+                if (s.Prev[k] >= 0)
+                {
+                    morph = (tnow - s.Changed[k]) / Look.MorphSeconds;
+                    if (morph < 1f) mPrev = set[s.Prev[k] * Variants + s.Var[k]];
+                    else s.Prev[k] = -1;
+                }
+                int y = originY + (int)Math.Round(row * cellH) - pad + s.Jy[k];
+                Blit(m, mPrev, morph, x + s.Jx[k], y, phrase ? Look.PhraseGray : Look.InkGray, alpha);
             }
-            if (alpha <= 0.01f) return;
+        }
 
-            float gray = ink[i];
-            if (kind[i] == Normal && age < Look.StrikeSeconds) gray *= age / Look.StrikeSeconds;   // the strike
-
-            float[][] set = kind[i] == Normal ? masks : boldMasks;   // phrases print in bold
-            float[] m = set[g * Variants + variant[i]];
-            float[] mPrev = null;
-            float morph = 1f;
-            if (prev[i] >= 0)
-            {
-                morph = (tnow - changed[i]) / Look.MorphSeconds;
-                if (morph < 1f) mPrev = set[prev[i] * Variants + variant[i]];
-                else prev[i] = -1;
-            }
-
-            int x0 = originX + c * cellW - pad + jx[i];
-            int y0 = originY + r * cellH - pad + jy[i];
+        void Blit(float[] m, float[] mPrev, float morph, int x0, int y0, float gray, float alpha)
+        {
             for (int my = 0; my < maskH; my++)
             {
                 int py = y0 + my;

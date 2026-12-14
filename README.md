@@ -58,12 +58,12 @@ The current screensaver code no longer uses them.
 ## Typewriter Rain (`saver/MatrixSaver.scr`)
 
 A second screensaver: digital rain set on a typewriter. When it starts, the desktop dissolves grain by grain into beige paper (#C7C3A5).
-Then columns of ASCII characters rain slowly down in EB Garamond, inked in charcoal (#171717).
-Each letter lands with a brief typewriter strike, sits a pixel or so off its line, and carries uneven ribbon ink.
-Letters in a trail change now and then, blending into the new character.
-Each column fades out around a curved line, high on the left of the screen and low on the right, and every drop moves that point a little up or down.
+Then strands of 15-50 ASCII characters scroll slowly down the screen as a whole, in EB Garamond, inked in charcoal (#171717).
+As a strand falls, a few of its characters at a time blend into other characters. Its top fifth thins out.
+Each letter sits a pixel or so off its line and carries uneven ribbon ink.
+Each strand fades out around a curved line, high on the left of the screen and low on the right, and every strand moves that point a little up or down.
 
-Every 20-40 seconds one column types a phrase in pure black (#000000) bold capitals and holds it in place for 10-15 seconds, then lets it fade.
+Every 20-40 seconds a strand carries a phrase in pure black (#000000) bold capitals. Once the whole phrase is on screen the strand stops for 10-15 seconds, then falls on and fades.
 
 Install it the same way as Clownfish, under its own name:
 
