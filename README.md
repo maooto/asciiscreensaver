@@ -41,7 +41,7 @@ The original is a Python/NumPy simulation that is too heavy to run live, so it i
 | `bake/bake.py` | Runs the simulation and records every frame's characters and colours to `saver/data/wide.bin.gz` |
 | `bake/wide_preview.py` | Saves sample PNGs of the widened scene |
 | `saver/ClownfishSaver.cs` | The screensaver. It plays the frames back, draws the letters with Consolas and recreates the original glow. |
-| `saver/build.ps1` | Compiles the `.scr` with the C# compiler built into Windows and embeds the frame data, so the screensaver is a single file |
+| `saver/build.ps1` | Compiles both `.scr` files with the C# compiler built into Windows and embeds their data, so each screensaver is a single file. `-Only Clownfish` or `-Only Matrix` builds one. |
 
 ### Rebuild
 
@@ -55,7 +55,28 @@ The original is a Python/NumPy simulation that is too heavy to run live, so it i
 The earlier three-panel version is still available from `bake.py`: `center` bakes the original 90 columns and `still` bakes a fish-less anemone.
 The current screensaver code no longer uses them.
 
+## Typewriter Rain (`saver/MatrixSaver.scr`)
+
+A second screensaver: digital rain set on a typewriter. When it starts, the desktop dissolves grain by grain into beige paper (#C7C3A5).
+Then columns of ASCII characters rain slowly down in EB Garamond, inked in charcoal (#171717).
+Each letter lands with a brief typewriter strike, sits a pixel or so off its line, and carries uneven ribbon ink.
+Letters in a trail change now and then, blending into the new character.
+Each column fades out around a curved line, high on the left of the screen and low on the right, and every drop moves that point a little up or down.
+
+Every 20-40 seconds one column types a phrase in pure black (#000000) bold capitals and holds it in place for 10-15 seconds, then lets it fade.
+
+Install it the same way as Clownfish, under its own name:
+
+```powershell
+Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile', '-Command', "Copy-Item -LiteralPath '$PWD\saver\MatrixSaver.scr' -Destination '$env:WINDIR\System32\TypewriterRain.scr' -Force"
+```
+
+Colours, text size, speeds, the fade curve (`FadeCurve`), the phrases and their timing are constants in the `Look` class at the top of `saver/MatrixSaver.cs`.
+`MatrixSaver.scr /r out.png <seconds> <width> <height> [seed]` renders one frame to a file.
+
+The typeface is [EB Garamond](https://github.com/octaviopardo/EBGaramond12) under the SIL Open Font License (`saver/fonts/OFL.txt`). It is built into the `.scr`.
+
 ## Credit and licence
 
-The animation, simulation and art belong to the ASCII Lab author. Their repository has no licence file, so this
+The clownfish animation, simulation and art belong to the ASCII Lab author. Their repository has no licence file, so this
 adaptation is for personal use. Ask the author before sharing the `.scr` or the baked frames.
